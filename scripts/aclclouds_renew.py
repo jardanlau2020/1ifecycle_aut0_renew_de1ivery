@@ -52,6 +52,13 @@ DRY_RUN = env.dry_run()
 SERVER_URL = f"{BASE_URL}/server/{SERVER_ID}"
 COOKIE_NAME = "__Host-aclclouds_session"
 
+# 2026-11-21：新面板（React SPA）页面上已经没有「Temps restant」文案，改从面板自己的
+# JSON 接口取数。run 44903265580 / 44903472342 取证结果：
+#   GET /api/client/servers/<uuid>  -> attributes.expires_at / can_renew / is_suspended
+#   GET /api/client                 -> 账号下服务器列表（用来校验 SERVER_ID 是否存在）
+API_SERVER = f"{BASE_URL}/api/client/servers/{SERVER_ID}"
+API_LIST = f"{BASE_URL}/api/client"
+
 # 页面上的「Temps restant: 3j 4h」或「Temps restant: 3j」
 _REMAIN_RE = re.compile(r"Temps restant\s*[:\s]*(\d+)\s*j\s*(?:(\d+)\s*h)?", re.IGNORECASE)
 
@@ -103,6 +110,80 @@ def format_remaining(hours: int | None) -> str:
     if hours is None:
         return "未知"
     return f"{hours // 24}j {hours % 24}h"
+
+
+# ---------------------------------------------------------------- 接口取数（新面板）
+
+def hours_from_expires(expires_at: str) -> int | None:
+    """expires_at（ISO8601，带时区）→ 剩余小时数。解析不到返回 None。"""
+    from datetime import datetime, timezone
+
+    if not expires_at:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+    except Exception:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return int((dt - datetime.now(timezone.utc)).total_seconds() // 3600)
+
+
+def fetch_json(driver, path: str):
+    """在页面上下文里 fetch（带 cookie），返回 (status, text)。"""
+    js = ("var cb=arguments[0];"
+          "fetch(arguments[1],{credentials:'include',headers:{'Accept':'application/json'}})"
+          ".then(function(r){return r.text().then(function(t){cb({s:r.status,t:t});});})"
+          ".catch(function(e){cb({s:-1,t:String(e)});});")
+    driver.set_script_timeout(40)
+    res = driver.execute_async_script(js, path) or {}
+    return int(res.get("s") or -1), (res.get("t") or "")
+
+
+def read_from_api(driver) -> dict:
+    """从面板接口读剩余时间。返回 {hours, expires_at, can_renew, is_suspended, err}。"""
+    import json as _json
+
+    out = {"hours": None, "expires_at": None, "can_renew": None,
+           "is_suspended": None, "err": ""}
+    try:
+        status, body = fetch_json(driver, API_SERVER)
+    except Exception as exc:
+        out["err"] = f"{type(exc).__name__}: {exc}"
+        return out
+
+    if status == 404:
+        # SERVER_ID 在账号下不存在：把账号里真实存在的服务器列出来，省得人猜
+        ids = ""
+        try:
+            s2, b2 = fetch_json(driver, API_LIST)
+            if s2 == 200:
+                data = _json.loads(b2 or "{}").get("data") or []
+                ids = "、".join(
+                    f"{it.get('attributes', {}).get('identifier')}"
+                    f"（{it.get('attributes', {}).get('name')}）" for it in data) or "（空）"
+        except Exception:
+            ids = "（列表也取不到）"
+        out["err"] = (f"ACLCLOUDS_SERVER_ID 在账号下不存在（{API_SERVER} 回 404）｜"
+                      f"账号下的服务器: {ids}")
+        return out
+    if status != 200:
+        out["err"] = f"接口回 HTTP {status}"
+        return out
+
+    try:
+        attrs = (_json.loads(body or "{}").get("attributes") or {})
+    except Exception as exc:
+        out["err"] = f"接口 JSON 解析失败: {exc}"
+        return out
+
+    out["expires_at"] = attrs.get("expires_at")
+    out["can_renew"] = attrs.get("can_renew")
+    out["is_suspended"] = attrs.get("is_suspended")
+    out["hours"] = hours_from_expires(out["expires_at"])
+    if out["hours"] is None:
+        out["err"] = f"接口没有 expires_at（拿到 {out['expires_at']!r}）"
+    return out
 
 
 def classify_page_detail(url: str, text: str) -> tuple[Outcome | None, str]:
@@ -220,19 +301,25 @@ def click_renew(driver) -> str:
     return "已点击 Renouveler"
 
 
-def wait_until_increased(driver, before: int | None, timeout: float = 12.0):
-    """等剩余小时数超过 before。返回 (after, text)；超时则返回当前读数。"""
+def wait_until_increased(driver, before: int | None, timeout: float = 30.0):
+    """等剩余小时数超过 before。返回 (after, text)；超时则返回当前读数。
+
+    2026-11-21：改成优先轮询接口（新面板 DOM 里已没有剩余时间文案）。
+    """
     from selenium.webdriver.common.by import By
 
     deadline = time.time() + timeout
+    after = None
     while time.time() < deadline:
-        text = driver.find_element(By.TAG_NAME, "body").text
-        after = parse_remaining_hours(text)
+        api = read_from_api(driver)
+        after = api["hours"]
         if after is not None and (before is None or after > before):
-            return after, text
-        time.sleep(1)
+            return after, ""
+        time.sleep(2)
     text = driver.find_element(By.TAG_NAME, "body").text
-    return parse_remaining_hours(text), text
+    if after is None:
+        after = parse_remaining_hours(text)
+    return after, text
 
 
 # ---------------------------------------------------------------- 主流程
@@ -273,13 +360,25 @@ def run(report: RenewReport) -> None:
             return
 
         log(f"  ✅ 已进入服务器页: {driver.current_url}")
-        before = parse_remaining_hours(text)
-        log(f"  ⏱️ Temps restant: {format_remaining(before)}（{before}h）")
+
+        # 取数：先打面板接口（新面板唯一可靠来源），失败才回退解析 DOM。
+        # 判定策略不变：读不到就 UNKNOWN、不点按钮。
+        api = read_from_api(driver)
+        before = api["hours"]
+        if before is not None:
+            log(f"  ⏱️ expires_at={api['expires_at']} → 剩 {format_remaining(before)}"
+                f"（{before}h）｜can_renew={api['can_renew']}"
+                f"｜is_suspended={api['is_suspended']}")
+        else:
+            log(f"  ⚠️ 接口取数失败：{api['err']}｜回退解析页面 DOM")
+            before = parse_remaining_hours(text)
+            log(f"  ⏱️ Temps restant（DOM）: {format_remaining(before)}（{before}h）")
 
         if before is None:
             shot(driver, "aclclouds-parse-failed.png")
             report.add(SERVICE, Outcome.UNKNOWN,
-                       detail=f"读不到 Temps restant，未点按钮｜页面: {shorten(text, 120)}")
+                       detail=(f"读不到剩余时间（接口: {api['err'] or '无 expires_at'}；"
+                               f"DOM 也没有 Temps restant），未点按钮｜页面: {shorten(text, 100)}"))
             return
 
         if DRY_RUN:
