@@ -88,7 +88,7 @@ def collect_xhr(driver):
                                               {"requestId": e["request_id"]}).get("body", "")
             except Exception as exc:
                 body = f"<getResponseBody 失败: {type(exc).__name__}>"
-        out.append({k: e[k] for k in ("url", "status", "mime", "type")} | {"body": body[:4000]})
+        out.append({k: e[k] for k in ("url", "status", "mime", "type")} | {"body": body[:20000]})
     return out
 
 
@@ -204,6 +204,27 @@ def main() -> int:
             log("  " + driver.find_element(By.TAG_NAME, "body").text[:500].replace("\n", " | "))
         except Exception:
             pass
+
+        # 2026-11-21 补：直接打面板自己的 JSON 接口，拿完整（不被截断的）数据。
+        # run 44903265580 已证实 /api/client 能列出账号下的服务器，
+        # 而配置里的 SERVER_ID 打开 /server/<id> 后 /api/client/servers/<id> 是 404。
+        driver.set_script_timeout(40)
+        api_out = {}
+        for ep in ("/api/client", f"/api/client/servers/{SERVER_ID}",
+                   f"/api/client/servers/{SERVER_ID}/resources"):
+            js = ("var cb=arguments[0];"
+                  "fetch(arguments[1],{credentials:'include',headers:{'Accept':'application/json'}})"
+                  ".then(function(r){return r.text().then(function(t){cb({s:r.status,t:t});});})"
+                  ".catch(function(e){cb({s:-1,t:String(e)});});")
+            try:
+                res = driver.execute_async_script(js, ep)
+                api_out[ep] = res
+                log(f"  [api] {ep} -> {res.get('s')} ({len(res.get('t') or '')} chars)")
+            except Exception as exc:
+                api_out[ep] = {"s": -2, "t": f"{type(exc).__name__}: {exc}"}
+                log(f"  [api] {ep} 失败: {type(exc).__name__}")
+        with open("api_dump.json", "w", encoding="utf-8") as fh:
+            json.dump(api_out, fh, ensure_ascii=False, indent=2)
         return 0
     finally:
         try:
