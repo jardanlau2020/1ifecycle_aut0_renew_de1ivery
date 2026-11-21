@@ -131,8 +131,11 @@ def hours_from_expires(expires_at: str) -> int | None:
 
 def fetch_json(driver, path: str):
     """在页面上下文里 fetch（带 cookie），返回 (status, text)。"""
-    js = ("var cb=arguments[0];"
-          "fetch(arguments[1],{credentials:'include',headers:{'Accept':'application/json'}})"
+    # 注意：Selenium 的 execute_async_script 把回调放在**最后一个**参数，
+    # 不是第一个（第一次写错成 arguments[0]，结果 fetch 把 callback 当 URL，
+    # 40 秒后 script timeout）。
+    js = ("var cb=arguments[arguments.length-1];var url=arguments[0];"
+          "fetch(url,{credentials:'include',headers:{'Accept':'application/json'}})"
           ".then(function(r){return r.text().then(function(t){cb({s:r.status,t:t});});})"
           ".catch(function(e){cb({s:-1,t:String(e)});});")
     driver.set_script_timeout(40)
