@@ -1,0 +1,53 @@
+name: ACLClouds DOM Probe (read-only)
+
+# 2026-11-21 新增：取证用。新面板把「Temps restant」文案拿掉了（run 44902796488），
+# 续期脚本读不到剩余时间 → 报 UNKNOWN。本 workflow 只 dump：
+#   · 服务器页完整 DOM
+#   · 加载期间所有 XHR/fetch 的 URL + body
+#   · 页面上像「剩余时间」的元素、所有按钮文案
+# 不点任何按钮、不改续期逻辑。取完证再决定改解析还是改点击。
+on:
+  workflow_dispatch:
+    inputs:
+      server_id:
+        description: "服务器 ID（留空用 secret ACLCLOUDS_SERVER_ID）"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 配置 Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: 安装依赖
+        run: pip install selenium
+
+      - name: 取证（只读）
+        env:
+          ACLCLOUDS_SESSION_COOKIE: ${{ secrets.ACLCLOUDS_SESSION_COOKIE }}
+          ACLCLOUDS_SERVER_ID: ${{ inputs.server_id || secrets.ACLCLOUDS_SERVER_ID || 'f743cf50' }}
+          PROBE_WAIT: "8"
+        run: python scripts/aclclouds_probe_dom.py
+
+      - name: 上传取证结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aclclouds-dom-probe
+          path: |
+            server_page.html
+            xhr_dump.json
+            elements.json
+          if-no-files-found: ignore
+          retention-days: 7
