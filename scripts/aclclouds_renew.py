@@ -255,8 +255,21 @@ def run(report: RenewReport) -> None:
             return
         if bad is Outcome.FAILED:
             shot(driver, bad_shot)
-            report.add(SERVICE, Outcome.FAILED,
-                       detail=f"会话失效或需人工人机验证（{shorten(driver.current_url, 60)}）")
+            # 2026-11-21：原来这两种情况共用一句「会话失效或需人工人机验证」，
+            # 收到告警的人分不出是「cookie 过期」还是「站方人机验证卡住」，
+            # 也不知道要动哪个 secret。按截图名分开写，并写明 secret 名与步骤。
+            if bad_shot == "aclclouds-antibot.png":
+                detail = (f"站方人机验证未过（{shorten(driver.current_url, 60)}）｜"
+                          f"cookie 没问题，需人手登面板点一次续期")
+            else:
+                detail = ("会话已失效：secret ACLCLOUDS_SESSION_COOKIE 过期或被站方清掉｜"
+                          "1) 浏览器登入 https://aclclouds.com/auth/login "
+                          "2) F12 → Application → Cookies → aclclouds.com → 复制 "
+                          "__Host-aclclouds_session 的整串值 3) repo → Settings → Secrets and variables "
+                          "→ Actions → 更新 ACLCLOUDS_SESSION_COOKIE（整串，无换行无引号）"
+                          "4) Actions → 「ACLClouds Auto Renew」→ Run workflow，dry_run 打勾，"
+                          "日志出现「已进入服务器页」即恢复")
+            report.add(SERVICE, Outcome.FAILED, detail=detail)
             return
 
         log(f"  ✅ 已进入服务器页: {driver.current_url}")
