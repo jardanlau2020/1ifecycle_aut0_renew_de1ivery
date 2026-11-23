@@ -1515,8 +1515,12 @@ def process_single_server(sb, server_info, cookie_name, cookie_value, cookie_str
             srv_result.update(status="success", message=f"延长了 {diff_h:.1f} 小时")
             print(f"  [INFO] ✅ 续期成功！延长 {diff_h:.1f} 小时")
         elif popup_result["status"] == "success":
-            srv_result.update(status="success", message="操作完成")
-            print(f"  [INFO] ✅ 续期成功")
+            # 2026-11-23 修假成功：弹窗文案只记日志，不作为成功依据。
+            # 到期时间没变（或读不到）就不能报成功，否则过期也显示绿。
+            srv_result.update(
+                status="unknown",
+                message="弹窗提示成功，但到期时间未变化或读不到，无法确认")
+            print("  [WARN] 弹窗提示成功但到期时间未变 → 判 unknown")
         else:
             srv_result.update(status=popup_result["status"], message=popup_result.get("message", "未知"))
             print(f"  [WARN] 结果: {popup_result['status']}")
