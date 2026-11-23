@@ -1,61 +1,62 @@
-name: ACLClouds Auto Renew
+﻿name: ACLClouds Auto Renew
 
-# 2026-10-02 新建。
-# 此前 README 的续期矩阵写着 ACLClouds「✅ 每 12 小时检查」，但仓库里根本没有
-# 这个 workflow —— 脚本 scripts/aclclouds_renew.py 一直是死代码，这平台从没在跑。
-# 本文件把它接上，并改用 renew-kit 的 composite action（依赖安装 / renewkit
-# 注入 / 失败兜底统一走公共骨架）。
+# 2026-10-02 鏂板缓銆?
+# 姝ゅ墠 README 鐨勭画鏈熺煩闃靛啓鐫€ ACLClouds銆屸渽 姣?12 灏忔椂妫€鏌ャ€嶏紝浣嗕粨搴撻噷鏍规湰娌℃湁
+# 杩欎釜 workflow 鈥斺€?鑴氭湰 scripts/aclclouds_renew.py 涓€鐩存槸姝讳唬鐮侊紝杩欏钩鍙颁粠娌″湪璺戙€?
+# 鏈枃浠舵妸瀹冩帴涓婏紝骞舵敼鐢?renew-kit 鐨?composite action锛堜緷璧栧畨瑁?/ renewkit
+# 娉ㄥ叆 / 澶辫触鍏滃簳缁熶竴璧板叕鍏遍鏋讹級銆?
 
 on:
   schedule:
-    # 每 12 小时：04:20 / 16:20 UTC = 12:20 / 00:20 北京时间。
-    # 续期周期 4 天、窗口 ≤2 天，一天两查足够在窗口内命中；两班错开也是为了
-    # 万一某个时段面板抽风，12 小时后还有一次机会。
+    # 姣?12 灏忔椂锛?4:20 / 16:20 UTC = 12:20 / 00:20 鍖椾含鏃堕棿銆?
+    # 缁湡鍛ㄦ湡 4 澶┿€佺獥鍙?鈮? 澶╋紝涓€澶╀袱鏌ヨ冻澶熷湪绐楀彛鍐呭懡涓紱涓ょ彮閿欏紑涔熸槸涓轰簡
+    # 涓囦竴鏌愪釜鏃舵闈㈡澘鎶介锛?2 灏忔椂鍚庤繕鏈変竴娆℃満浼氥€?
     - cron: "20 4,16 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "只检查不点击（用来验证 Cookie 还有没有效）"
+        description: "鍙鏌ヤ笉鐐瑰嚮锛堢敤鏉ラ獙璇?Cookie 杩樻湁娌℃湁鏁堬級"
         type: boolean
         default: false
 
 jobs:
   renew:
-    name: ACLClouds 续期
+    name: ACLClouds 缁湡
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: 检出代码
+      - name: 妫€鍑轰唬鐮?
         uses: actions/checkout@v7
 
-      # 浏览器不再由 apt 装：ubuntu-latest 的 chromium-browser 是 snap 包装，
-      # 在容器里起不来（旧脚本硬编码 /usr/bin/chromium 就是栽在这）。
-      # 这里交给 Selenium Manager 自动获取 Chrome for Testing；
-      # 要指定自有 Chromium 就设 secret/vars ACLCLOUDS_CHROMIUM。
-      - name: 运行续期脚本（renew-kit）
-        uses: jardanlau2020/renew-kit/.github/actions/renew@v0.5.3
+      # 娴忚鍣ㄤ笉鍐嶇敱 apt 瑁咃細ubuntu-latest 鐨?chromium-browser 鏄?snap 鍖呰锛?
+      # 鍦ㄥ鍣ㄩ噷璧蜂笉鏉ワ紙鏃ц剼鏈‖缂栫爜 /usr/bin/chromium 灏辨槸鏍藉湪杩欙級銆?
+      # 杩欓噷浜ょ粰 Selenium Manager 鑷姩鑾峰彇 Chrome for Testing锛?
+      # 瑕佹寚瀹氳嚜鏈?Chromium 灏辫 secret/vars ACLCLOUDS_CHROMIUM銆?
+      - name: 杩愯缁湡鑴氭湰锛坮enew-kit锛?
+        uses: jardanlau2020/renew-kit/.github/actions/renew@v0.6.0
         env:
           ACLCLOUDS_SESSION_COOKIE: ${{ secrets.ACLCLOUDS_SESSION_COOKIE }}
-          # 未设该 secret 时回落到脚本内置默认 f743cf50
+          # 鏈璇?secret 鏃跺洖钀藉埌鑴氭湰鍐呯疆榛樿 f743cf50
           ACLCLOUDS_SERVER_ID: ${{ secrets.ACLCLOUDS_SERVER_ID || 'f743cf50' }}
           ACLCLOUDS_WINDOW_DAYS: "2"
-          # 注意 secret 名：本仓库存的是 TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID，
-          # 而 renewkit.notify.config() 认的环境变量是 TG_BOT_TOKEN / TG_CHAT_ID，
-          # 所以这里必须**改名映射**。原来写 secrets.TG_BOT_TOKEN 是不存在的名字，
-          # 求值为空串 —— run #39 的
-          #   「Telegram 未配置（TG_BOT_TOKEN / TG_CHAT_ID），跳过通知」
-          # 就是这么来的：Cookie 失效的告警一条都没发出去。
+          # 娉ㄦ剰 secret 鍚嶏細鏈粨搴撳瓨鐨勬槸 TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID锛?
+          # 鑰?renewkit.notify.config() 璁ょ殑鐜鍙橀噺鏄?TG_BOT_TOKEN / TG_CHAT_ID锛?
+          # 鎵€浠ヨ繖閲屽繀椤?*鏀瑰悕鏄犲皠**銆傚師鏉ュ啓 secrets.TG_BOT_TOKEN 鏄笉瀛樺湪鐨勫悕瀛楋紝
+          # 姹傚€间负绌轰覆 鈥斺€?run #39 鐨?
+          #   銆孴elegram 鏈厤缃紙TG_BOT_TOKEN / TG_CHAT_ID锛夛紝璺宠繃閫氱煡銆?
+          # 灏辨槸杩欎箞鏉ョ殑锛欳ookie 澶辨晥鐨勫憡璀︿竴鏉￠兘娌″彂鍑哄幓銆?
           TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          # 手动触发时可选 dry-run；排程触发时 inputs 为空 → 空串 → 正常点击
+          # 鎵嬪姩瑙﹀彂鏃跺彲閫?dry-run锛涙帓绋嬭Е鍙戞椂 inputs 涓虹┖ 鈫?绌轰覆 鈫?姝ｅ父鐐瑰嚮
           DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
         with:
           script: scripts/aclclouds_renew.py
           python-version: "3.12"
-          renewkit-ref: v0.5.3
+          renewkit-ref: v0.6.0
           pip-packages: selenium
           artifact-paths: "*.png"
           artifact-name: aclclouds-screenshots
-          # 脚本自己在 report.finish() 里发 TG，且只有真失败才 exit 1；
-          # action 的兜底通知只在「脚本非 0 退出」时触发，会和脚本的通知重复。
+          # 鑴氭湰鑷繁鍦?report.finish() 閲屽彂 TG锛屼笖鍙湁鐪熷け璐ユ墠 exit 1锛?
+          # action 鐨勫厹搴曢€氱煡鍙湪銆岃剼鏈潪 0 閫€鍑恒€嶆椂瑙﹀彂锛屼細鍜岃剼鏈殑閫氱煡閲嶅銆?
           notify-on-failure: "false"
+

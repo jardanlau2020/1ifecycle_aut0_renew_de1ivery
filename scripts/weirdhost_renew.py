@@ -55,7 +55,7 @@ from urllib.parse import unquote
 
 from seleniumbase import SB
 
-from renewkit import Outcome, RenewReport, TargetResult, shorten
+from renewkit import Outcome, RenewReport, TargetResult, shorten, verdict
 from renewkit import env, notify
 from renewkit.timeutil import format_expiry, now_local
 
@@ -2002,6 +2002,9 @@ def add_server_time() -> int:
     if report.exit_code:
         n_bad = sum(1 for r in report.results if r.outcome.is_error)
         print(f"\n[ERROR] 有 {n_bad} 個目標未完成，exit 1")
+    # 落判据给 renew-kit 的 Gate 步骤读；与 report.exit_code 同源同口径。
+    verdict.record(report.worst, detail=" | ".join(
+        f"{r.name}:{r.outcome.value}" for r in report.results))
     return report.exit_code
 
 
