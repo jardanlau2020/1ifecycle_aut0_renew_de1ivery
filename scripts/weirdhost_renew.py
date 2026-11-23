@@ -1514,16 +1514,22 @@ def process_single_server(sb, server_info, cookie_name, cookie_value, cookie_str
             diff_h = (new_dt - original_dt).total_seconds() / 3600
             srv_result.update(status="success", message=f"延长了 {diff_h:.1f} 小时")
             print(f"  [INFO] ✅ 续期成功！延长 {diff_h:.1f} 小时")
-        elif popup_result["status"] == "success":
-            # 2026-11-23 修假成功：弹窗文案只记日志，不作为成功依据。
-            # 到期时间没变（或读不到）就不能报成功，否则过期也显示绿。
-            srv_result.update(
-                status="unknown",
-                message="弹窗提示成功，但到期时间未变化或读不到，无法确认")
-            print("  [WARN] 弹窗提示成功但到期时间未变 → 判 unknown")
-        else:
-            srv_result.update(status=popup_result["status"], message=popup_result.get("message", "未知"))
+        elif popup_result["status"] in ("error", "timeout"):
+            # 弹窗自己就报错/超时：保留原判（red / 未确认），不要被日期读数盖掉。
+            srv_result.update(status=popup_result["status"],
+                              message=popup_result.get("message", "未知"))
             print(f"  [WARN] 结果: {popup_result['status']}")
+        else:
+            # 2026-11-23 删掉旧 fallback（弹窗说 success 就 status=success「操作完成」）。
+            # 弹窗文案不是判据，只看日期：读不到 / 没往前推 一律「未确认」。
+            if not (original_dt and new_dt):
+                msg = (f"到期时间读不到（弹窗：{popup_result.get('status')}），"
+                       f"无法确认是否续上")
+            else:
+                msg = (f"到期时间没变（{srv_result.get('original_expiry')} → "
+                       f"{new_expiry}），弹窗：{popup_result.get('status')}")
+            srv_result.update(status="unknown", message=msg)
+            print(f"  [WARN] {msg}")
 
         if check_and_update_cookie(sb, cookie_env, cookie_value, remark):
             srv_result["cookie_updated"] = True
@@ -1869,6 +1875,9 @@ _STATUS_OUTCOME = {
     "cooldown": Outcome.SKIPPED,
     "no_server": Outcome.SKIPPED,
     "timeout": Outcome.UNKNOWN,
+    # 2026-11-23：弹窗说成功但到期时间读不到 / 没变化 —— 显式列出来，
+    # 不再靠 .get() 的默认值，免得以后有人把它当 success。
+    "unknown": Outcome.UNKNOWN,
     "cookie_invalid": Outcome.FAILED,
     "cf_blocked": Outcome.FAILED,
     "error": Outcome.FAILED,
