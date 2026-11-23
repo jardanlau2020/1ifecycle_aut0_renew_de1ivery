@@ -1,42 +1,42 @@
-﻿name: Weirdhost Auto Renew
+name: Weirdhost Auto Renew
 
-# 2026-10-02 鏀圭敤 renew-kit 鐨?composite action锛堢郴缁?Python 渚濊禆銆乺enewkit 娉ㄥ叆銆?
-# 澶辫触鍏滃簳缁熶竴璧板叕鍏遍鏋讹級锛岃剼鏈湰韬篃杩佸埌浜?renewkit锛堢粨鏋滃垎绫?+ 閫€鍑虹爜 +
-# Telegram锛夈€傝縼绉诲墠杩欓噷鏄墜鍐欑殑涓€闀夸覆 step锛歛pt 瑁?xvfb/xdotool/fonts銆?
-# setup-python銆乸ip install锛屾渶鍚?xvfb-run 璺戣剼鏈€?
+# 2026-10-02 改用 renew-kit 的 composite action（系统/Python 依赖、renewkit 注入、
+# 失败兜底统一走公共骨架），脚本本身也迁到了 renewkit（结果分类 + 退出码 +
+# Telegram）。迁移前这里是手写的一长串 step：apt 装 xvfb/xdotool/fonts、
+# setup-python、pip install，最后 xvfb-run 跑脚本。
 #
-# 2026-09-18 鍋滄帓绋嬬殑鍘熷洜涓嶅彉锛屽埆鍒犺繖娈碉細
-#   hub.weirdhost.xyz 涓婂挆 Cloudflare 浜掑嫊寮忛璀夐爜锛堛€孭erforming security
-#   verification銆? 瑕佷汉鎵嬪墧 checkbox锛夛紝瀵︽脯涓夊€嬪嚭鍙ｅ叏閮?403锛欸HA runner
-#   锛圓zure锛夈€丯AS 瀹瑰櫒锛坈f-ray -SIN锛夈€丠etzner FI銆乀encent SG锛岄€ｇ湡 Playwright
-#   鐎忚鍣ㄩ兘鍗″柡鎸戞埌闋?鈥斺€?灞?human-only 姝ラ锛屽敂鎳夎┎鑷嫊鍖栥€?
-#   鑷嫊绾屾湡鍦ㄦ鍓嶆彁涓嬪師鐞嗕笂涓嶉€氾細鐣欎綆鍙渻姣忔棩鐧煎亣绱呯噲銆傛敼鐐洪潬浜烘墜绾屾湡 +
-#   qwenpaw cron 閫变竴鎻愰啋锛堣 memory/2026-09-18.md锛夈€?
-#   鎵€浠ヨ繖閲?*鍙兘鎵嬪姩瑙﹀彂**锛氭仮澶?schedule 灏辨槸鎭㈠銆屾瘡鏃ュ亣绾㈢伅銆嶃€?
+# 2026-09-18 停排程的原因不变，别删这段：
+#   hub.weirdhost.xyz 上咗 Cloudflare 互動式驗證頁（「Performing security
+#   verification」+ 要人手剔 checkbox），實測三個出口全部 403：GHA runner
+#   （Azure）、NAS 容器（cf-ray -SIN）、Hetzner FI、Tencent SG，連真 Playwright
+#   瀏覽器都卡喺挑戰頁 —— 屬 human-only 步驟，唔應該自動化。
+#   自動續期在此前提下原理上不通：留低只會每日發假紅燈。改為靠人手續期 +
+#   qwenpaw cron 週一提醒（見 memory/2026-09-18.md）。
+#   所以这里**只能手动触发**：恢复 schedule 就是恢复「每日假红灯」。
 #
-# 瑕佸啀娴嬭瘯灏?Actions -> Weirdhost Auto Renew -> Run workflow銆?
-# 鍏堝嬀 dry_run 楠岃瘉 Cookie 杩樻湁娌℃湁鏁堬紙鍙鏌ャ€佷笉鐐瑰嚮銆佷笉鍙?TG锛夈€?
+# 要再测试就 Actions -> Weirdhost Auto Renew -> Run workflow。
+# 先勾 dry_run 验证 Cookie 还有没有效（只检查、不点击、不发 TG）。
 on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "鍙鏌ヤ笉鐐瑰嚮锛堢敤鏉ラ獙璇?Cookie 杩樻湁娌℃湁鏁堬級"
+        description: "只检查不点击（用来验证 Cookie 还有没有效）"
         type: boolean
         default: false
 
 jobs:
   renew:
-    name: 缁湡鑴氭湰
+    name: 续期脚本
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: write
       actions: write
     steps:
-      - name: 妫€鍑轰唬鐮?
+      - name: 检出代码
         uses: actions/checkout@v7
 
-      - name: 杩愯缁湡鑴氭湰锛坮enew-kit锛?
+      - name: 运行续期脚本（renew-kit）
         uses: jardanlau2020/renew-kit/.github/actions/renew@v0.6.0
         env:
           WEIRDHOST_COOKIE_1: ${{ secrets.WEIRDHOST_COOKIE_1 }}
@@ -48,27 +48,27 @@ jobs:
           TG_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           REPO_TOKEN: ${{ secrets.REPO_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          # 鎵嬪姩瑙﹀彂鏃跺彲閫?dry-run锛涗笉鍕惧氨鏄┖涓?鈫?姝ｅ父鐐瑰嚮
+          # 手动触发时可选 dry-run；不勾就是空串 → 正常点击
           DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
         with:
-          # 鑴氭湰鐢?SB(uc=True, headless=False) 寮€鏈夊ご Chromium 鈥斺€?Turnstile 鐨?
-          # CDP pierce 涓庢埅鍥惧潗鏍囬兘渚濊禆鐪熷疄 viewport锛屾墍浠ュ繀椤绘湁 Xvfb锛?
-          # 灞忓箷灏哄娌跨敤杩佺Щ鍓嶇殑 1920x1080x24锛堝潗鏍囨槸绠楀嚭鏉ョ殑锛屽埆涔辨敼锛夈€?
+          # 脚本用 SB(uc=True, headless=False) 开有头 Chromium —— Turnstile 的
+          # CDP pierce 与截图坐标都依赖真实 viewport，所以必须有 Xvfb；
+          # 屏幕尺寸沿用迁移前的 1920x1080x24（坐标是算出来的，别乱改）。
           command: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" python scripts/weirdhost_renew.py
           script: scripts/weirdhost_renew.py
           python-version: "3.11"
           renewkit-ref: v0.6.0
           apt-packages: xvfb x11-utils fonts-nanum fonts-noto-cjk xdotool scrot
           pip-packages: seleniumbase aiohttp pynacl
-          # 闈㈡澘鎴浘锛坅cc*_cf_blocked.png 绛夛級钀藉湪浠撳簱鏍癸紝澶辫触鏃朵笂浼犳帓闅?
+          # 面板截图（acc*_cf_blocked.png 等）落在仓库根，失败时上传排障
           artifact-paths: "*.png"
           artifact-name: weirdhost-screenshots
-          # 鑴氭湰鑷繁鎸?Outcome 鍐冲畾閫€鍑虹爜锛屼笖姣忓鐞嗗畬涓€涓处鍙峰氨鍙戜竴鏉?TG锛?
-          # action 鐨勫厹搴曢€氱煡鍙湪銆岃剼鏈潪 0 閫€鍑恒€嶆椂瑙﹀彂锛屼細鍜岃剼鏈殑閫氱煡閲嶅
+          # 脚本自己按 Outcome 决定退出码，且每处理完一个账号就发一条 TG；
+          # action 的兜底通知只在「脚本非 0 退出」时触发，会和脚本的通知重复
           notify-on-failure: "false"
 
-      # 2026-09-18 璧风簩鏈熻叧鏈け鏁楁渻 exit 1锛屾竻鐞嗘椹熻 always() 鍏堣窇寰楀埌
-      - name: 娓呯悊鏃х殑宸ヤ綔娴佽繍琛岃褰?
+      # 2026-09-18 起續期腳本失敗會 exit 1，清理步驟要 always() 先跑得到
+      - name: 清理旧的工作流运行记录
         if: always()
         uses: Mattraks/delete-workflow-runs@v2
         with:
@@ -77,4 +77,3 @@ jobs:
           delete_workflow_pattern: ${{ github.workflow }}
           retain_days: 0
           keep_minimum_runs: 3
-
