@@ -36,7 +36,7 @@ import re
 import sys
 import time
 
-from renewkit import Outcome, RenewReport, shorten
+from renewkit import Outcome, RenewReport, shorten, verdict
 from renewkit import env
 
 SERVICE = "ACLClouds"
@@ -425,6 +425,8 @@ def main() -> int:
     if not COOKIE:
         report = RenewReport(SERVICE)
         report.add("凭证", Outcome.FAILED, detail="缺少 ACLCLOUDS_SESSION_COOKIE")
+        verdict.record(report.worst, detail=" | ".join(
+            f"{r.name}:{r.outcome.value}" for r in report.results))
         return report.finish()
 
     log(f"🚀 {SERVICE} 续期 @ {time.strftime('%Y-%m-%d %H:%M:%S')}")
@@ -432,6 +434,9 @@ def main() -> int:
 
     report = RenewReport(SERVICE)
     run(report)
+    # 落判据给 renew-kit 的 Gate 步骤读；与 finish() 退出码同源同口径。
+    verdict.record(report.worst, detail=" | ".join(
+        f"{r.name}:{r.outcome.value}" for r in report.results))
     return report.finish()
 
 
