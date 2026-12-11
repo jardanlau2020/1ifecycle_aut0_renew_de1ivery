@@ -27,7 +27,7 @@ set -uo pipefail
 
 API_KEY="${MONKEY_API_KEY:?Error: MONKEY_API_KEY env var is not set}"
 SERVER_ID="${SERVER_ID:?Error: SERVER_ID env var is not set (面板服务器 8 位短 ID)}"
-CLIENT_API="https://dash.monkey-network.xyz/api/client"
+CLIENT_API="https://portal.monkey-network.xyz/api/client"
 BASE="${CLIENT_API}/servers/${SERVER_ID}"
 LIFECYCLE_TMP="$(mktemp)"
 
@@ -73,12 +73,22 @@ if [ "${HTTP_CODE}" != "200" ]; then
   echo "!! lifecycle 接口回 HTTP ${HTTP_CODE}"
   cat "${LIFECYCLE_TMP}" 2>/dev/null; echo
 
-  # 上游临时故障：不是脚本问题，日更 + 7 日窗口足够，exit 0 不标红
+  # 只有真正的瞬时错才放行：000=连不上、5xx=上游故障、超时(28)。
+  # 301/302 = 面板域名搬家；401/403 = API key 失效 —— 这两种下次也不会自己好，必须标红。
   case "${HTTP_CODE}" in
-    000|5*)
+    000|5*|28)
       echo "⚠️ TRANSIENT: 面板上游不可用（HTTP ${HTTP_CODE}），本次跳过，等下一次排程。"
       echo "   （522/502/503 = Cloudflare 源站故障，非脚本错误）"
       exit 0 ;;
+    301|302|303|307|308)
+      echo "!! FATAL: 接口被重定向（HTTP ${HTTP_CODE}）—— 面板域名已搬家，不是临时故障。"
+      echo "   实测 Location: $(curl -sS -o /dev/null -D - "${BASE}/lifecycle" "${hdr[@]}" 2>/dev/null | tr -d '\r' | grep -i '^location:' | head -1)"
+      echo "   要修：把 CLIENT_API 换成 Location 里的新域名后重跑。"
+      exit 1 ;;
+    401|403)
+      echo "!! FATAL: 凭证被拒（HTTP ${HTTP_CODE}）—— MONKEY_API_KEY 已失效或被吊销。"
+      echo "   要修：面板重新签发 API key，更新 GitHub secret MONKEY_API_KEY。"
+      exit 1 ;;
   esac
 
   [ "${HTTP_CODE}" = "404" ] && echo "!! 404 通常 = 该 server ID 已不存在（被删/重建），要换新 ID"
@@ -87,13 +97,25 @@ if [ "${HTTP_CODE}" != "200" ]; then
   # 只有账号接口真返回 200 才判断「0 台」，否则别把故障误判成空账号
   ACC_CODE="$(curl_retry /tmp/acct.json "${CLIENT_API}" "${hdr[@]}")"
   if [ "${ACC_CODE}" != "200" ]; then
-    echo "⚠️ TRANSIENT: 账号接口 HTTP ${ACC_CODE}，无法判定，本次跳过（exit 0）"
-    exit 0
+    case "${ACC_CODE}" in
+      000|5*|28)
+        echo "⚠️ TRANSIENT: 账号接口上游不可用（HTTP ${ACC_CODE}），本次跳过（exit 0）。"
+        exit 0 ;;
+    esac
+    echo "!! FATAL: 账号接口 HTTP ${ACC_CODE} —— 这不是临时故障，下一次也不会自己好。"
+    case "${ACC_CODE}" in
+      301|302|303|307|308) echo "   判据：接口被重定向 = 面板域名已搬家，要把 CLIENT_API 换成新域名。" ;;
+      401|403)             echo "   判据：凭证被拒 = MONKEY_API_KEY 已失效或被吊销，要重签并更新 secret。" ;;
+      404)                 echo "   判据：接口 404 = /api/client 路径已不存在（面板改版），要按新 API 改路径。" ;;
+      *)                   echo "   判据：非 000/5xx/超时的异常码，必须人看，不许当 transient 吞掉。" ;;
+    esac
+    echo "   上面 raw 返回就是面板原话，按它改，不要靠猜。"
+    exit 1
   fi
   COUNT="$(jq -r '.meta.pagination.total // (.data | length) // empty' /tmp/acct.json 2>/dev/null)"
   if [ "${COUNT}" = "0" ]; then
     echo "ℹ️ 帳號下 0 台伺服器 → 冇嘢可以續，收工（exit 0）"
-    echo "   要恢復自動續期：去 dash.monkey-network.xyz 開返機，再更新 secret"
+    echo "   要恢復自動續期：去 portal.monkey-network.xyz 開返機，再更新 secret"
     echo "   MONKEY_SERVER_IDENTIFIER = 新機嘅 8 位 identifier。"
     exit 0
   fi
